@@ -82,6 +82,57 @@ TV_HOST=192.168.1.50 launcher/build-and-install.sh
 Needs JDK 17 and the Android SDK (platform 34, build-tools 34.0.0). On macOS:
 `brew install openjdk@17 android-commandlinetools && sdkmanager "platforms;android-34" "build-tools;34.0.0"`.
 
+## Acer remote shortcuts and lightweight quick settings
+
+The Acer DAC51U remote's YouTube, Netflix and Prime Video keys open their labelled
+apps. Source opens the Inputs picker; Menu opens/closes launcher preferences.
+The gear key (NOTIFICATION) opens our lightweight quick-settings side panel with
+Wi-Fi, Bluetooth, Inputs, Display, Sound, Sleep timer and All settings. A standard
+SETTINGS key opens native TV settings. The 3x3 grid opens All apps, and Profile
+opens native Accounts & profiles settings.
+
+The quick panel is an on-demand dialog, with no extra background service or network
+requests. Its controls open the TV's native settings screens; Sleep timer uses the
+Acer/Realtek system timer, so the launcher does not schedule alarms or keep a timer
+service alive. Native destinations vary by TV; an unavailable control shows a message.
+
+Google TV's `com.google.android.apps.tv.launcherx` package can remain disabled.
+Set `com.gathin.tvhome/.MainActivity` as Home and keep the stock fallback
+`com.google.android.tungsten.setupwraith` disabled on this Acer firmware. Other
+Android/TV system settings and hardware services remain enabled.
+
+In launcher preferences, select **Remote buttons**, then enable **Home remote
+shortcuts** in Android Accessibility settings. The service restores dedicated keys
+across apps and routes Home to the launcher. It also launches Home once on its first
+connection after each reboot; later rebinds during that boot do not interrupt apps.
+It does not retrieve screen contents or remap volume, directional navigation, power
+or playback keys.
+
+Mappings are based on observed Acer key codes (BUTTON_3, BUTTON_4, BUTTON_8, TV_INPUT,
+MENU, NOTIFICATION/SETTINGS, ALL_APPS, PROFILE_SWITCH); other remotes may require
+different mappings in `RemoteShortcuts.java`.
+
+## Background media controls
+
+Home shows a Now playing card for active Android media sessions, including Spotify.
+It displays a minimal artwork-and-title chip with the app and playback state. Focus
+the chip to reveal
+remote-friendly Previous, Play/Pause, Next, Open app and Close icon controls.
+Close dismisses the card without stopping playback; it reappears when the track or
+media session changes (or the launcher process restarts). Paused sessions
+remain visible; the card disappears when no playing or paused session remains.
+The remote's media keys control the selected media session instead of launching Stremio.
+
+On first use, select **Enable** on the media-access card, then enable **Home media
+controls** in Android's notification-access settings. Android requires this access
+to enumerate other apps' media sessions. The listener does not read or store
+notification contents, and media metadata is handled locally. Revoke access at any
+time from the same system settings screen.
+
+Apps must expose an Android media session. Available metadata and transport actions
+depend on the player; unsupported Previous/Next/Play/Pause buttons are disabled.
+If artwork is unavailable as an embedded bitmap, the app icon is shown instead.
+
 ## Talking to the TV by hand
 
 ```bash

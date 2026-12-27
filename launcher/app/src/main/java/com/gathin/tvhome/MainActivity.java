@@ -67,6 +67,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private static final long MINUTE_MS = 60_000L;
     private String liveTvPkg;
 
+    private NowPlayingPanel nowPlaying;
     private AppAdapter adapter;
     private RecyclerView grid;
     private FrameLayout root;
@@ -175,6 +176,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnCalendar.setOnClickListener(v -> showCalendar());
         btnWifi.setOnClickListener(v -> open(new Intent(Settings.ACTION_WIFI_SETTINGS)));
         btnSettings.setOnClickListener(v -> showSettings());
+        nowPlaying = new NowPlayingPanel(this, findViewById(R.id.mediaHost),
+                () -> focusTile(lastFocused));
         isTopBarShowText = prefs.getBoolean("top_bar_show_text", true);
         applyTopBarStyle(isTopBarShowText);
 
@@ -186,6 +189,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && v.getId() == R.id.btnCalendar) return true;
             if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && v.getId() == R.id.btnSettings) return true;
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (nowPlaying.focusControls()) return true;
                 setDockPeek(false, true);
                 int target = (lastFocused >= 0 && lastFocused < COLUMNS) ? lastFocused : 0;
                 focusTile(target);
@@ -220,6 +224,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onResume() {
         super.onResume();
+        nowPlaying.start();
+        root.post(() -> consumeRemoteIntent(getIntent()));
         glassShown = false;
         glass.setAlpha(0f);
         heroShown = false;
@@ -251,57 +257,146 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     protected void onPause() {
+        nowPlaying.stop();
         super.onPause();
         handler.removeCallbacks(minuteTick);
     }
 
+    private ViewGroup activeModal() {
+        if (settingsOverlay != null && settingsOverlay.getVisibility() == View.VISIBLE) return (ViewGroup) settingsOverlay;
+        if (calendarOverlay != null && calendarOverlay.getVisibility() == View.VISIBLE) return (ViewGroup) calendarOverlay;
+        return null;
+    }
+
+    private boolean inside(View child, ViewGroup parent) {
+        while (child != null) {
+            if (child == parent) return true;
+            android.view.ViewParent next = child.getParent();
+            child = next instanceof View ? (View) next : null;
+        }
+        return false;
+    }
+
+    private void setHomeModal(boolean modal) {
+        ViewGroup home = findViewById(R.id.homeContent);
+        home.setDescendantFocusability(modal ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        home.setImportantForAccessibility(modal ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        nowPlaying.setBlocked(modal);
+        if (modal) {
+            grid.stopScroll();
+            hideGlass();
+            hideHero();
+        }
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (RemoteShortcuts.handle(this, event)) return true;
+        ViewGroup modal = activeModal();
+        int direction = 0;
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_DPAD_UP: direction = View.FOCUS_UP; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: direction = View.FOCUS_DOWN; break;
+            case KeyEvent.KEYCODE_DPAD_LEFT: direction = View.FOCUS_LEFT; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: direction = View.FOCUS_RIGHT; break;
+        }
+        if (modal != null && direction != 0) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                View focused = getCurrentFocus();
+                if (focused == modal || !inside(focused, modal)) {
+                    modal.findViewById(modal == settingsOverlay ? R.id.btnSettingsClose : R.id.btnCalClose).requestFocus();
+                } else {
+                    View target = android.view.FocusFinder.getInstance().findNextFocus(modal, focused, direction);
+                    if (target != null && inside(target, modal)) target.requestFocus();
+                }
+            }
+            return true;
+        }
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             int code = event.getKeyCode();
-            if (isPurpleOrMediaKey(code)) {
-                launchStremio();
-                return true;
-            }
+            if (nowPlaying.handleMediaKey(code)) return true;
         }
         return super.dispatchKeyEvent(event);
     }
 
-    private boolean isPurpleOrMediaKey(int code) {
-        switch (code) {
-            case KeyEvent.KEYCODE_MEDIA_PLAY:
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-            case KeyEvent.KEYCODE_DVR:
-            case KeyEvent.KEYCODE_GUIDE:
-            case KeyEvent.KEYCODE_BUTTON_1:
-            case KeyEvent.KEYCODE_BUTTON_2:
-            case KeyEvent.KEYCODE_BUTTON_3:
-            case KeyEvent.KEYCODE_BUTTON_4:
-            case KeyEvent.KEYCODE_PROG_RED:
-            case KeyEvent.KEYCODE_PROG_GREEN:
-            case KeyEvent.KEYCODE_PROG_YELLOW:
-            case KeyEvent.KEYCODE_PROG_BLUE:
-            case KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU:
-            case KeyEvent.KEYCODE_LAST_CHANNEL:
-            case 284:
-            case 285:
-            case 286:
-            case 287:
-                return true;
-            default:
-                return false;
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        root.post(() -> consumeRemoteIntent(intent));
+    }
+
+    private void consumeRemoteIntent(Intent intent) {
+        String action = intent.getAction();
+        if (RemoteShortcuts.MENU.equals(action) || RemoteShortcuts.INPUTS.equals(action) || RemoteShortcuts.ALL_APPS.equals(action) || RemoteShortcuts.HOME.equals(action) || RemoteShortcuts.QUICK_SETTINGS.equals(action)) {
+            intent.setAction(Intent.ACTION_MAIN);
+            openRemotePanel(action);
         }
     }
 
-    private void launchStremio() {
-        try {
-            Intent i = getPackageManager().getLeanbackLaunchIntentForPackage("com.stremio.one");
-            if (i == null) i = getPackageManager().getLaunchIntentForPackage("com.stremio.one");
-            if (i != null) {
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                startActivity(i);
+    private AllAppsDialog appDrawer;
+    private QuickSettingsDialog quickPanel;
+
+    private void dismissRemoteOverlays() {
+        if (quickPanel != null && quickPanel.isShowing()) quickPanel.dismiss();
+        if (appDrawer != null && appDrawer.isShowing()) appDrawer.dismiss();
+        if (inputsPopup != null && inputsPopup.isShowing()) inputsPopup.dismiss();
+        for (int id : new int[]{R.id.settingsOverlay, R.id.calendarOverlay}) {
+            View overlay = findViewById(id);
+            overlay.animate().cancel();
+            overlay.setVisibility(View.GONE);
+        }
+        grid.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        ((ViewGroup) findViewById(R.id.topButtons)).setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        setHomeModal(false);
+    }
+
+    void openRemotePanel(String action) {
+        if (RemoteShortcuts.QUICK_SETTINGS.equals(action)) {
+            if (quickPanel != null && quickPanel.isShowing()) { quickPanel.dismiss(); return; }
+            dismissRemoteOverlays();
+            setHomeModal(true);
+            quickPanel = new QuickSettingsDialog(this, () -> openRemotePanel(RemoteShortcuts.INPUTS));
+            quickPanel.setOnDismissListener(dialog -> {
+                quickPanel = null;
+                setHomeModal(false);
+                findViewById(R.id.btnCalendar).requestFocus();
+            });
+            quickPanel.show();
+            return;
+        }
+        if (RemoteShortcuts.HOME.equals(action)) {
+            dismissRemoteOverlays();
+            findViewById(R.id.btnCalendar).requestFocus();
+            return;
+        }
+        if (RemoteShortcuts.ALL_APPS.equals(action)) {
+            if (appDrawer != null && appDrawer.isShowing()) { appDrawer.dismiss(); return; }
+            dismissRemoteOverlays();
+            setHomeModal(true);
+            appDrawer = new AllAppsDialog(this);
+            appDrawer.setOnDismissListener(dialog -> {
+                appDrawer = null;
+                setHomeModal(false);
+                findViewById(R.id.btnCalendar).requestFocus();
+            });
+            appDrawer.show();
+            return;
+        }
+        if (RemoteShortcuts.MENU.equals(action)) {
+            if (settingsOverlay != null && settingsOverlay.getVisibility() == View.VISIBLE) {
+                hideSettings();
+            } else {
+                dismissRemoteOverlays();
+                showSettings();
             }
-        } catch (Exception ignored) {}
+        } else if (RemoteShortcuts.INPUTS.equals(action)) {
+            if (inputsPopup != null && inputsPopup.isShowing()) inputsPopup.dismiss();
+            else {
+                dismissRemoteOverlays();
+                showInputs();
+            }
+        }
     }
 
     @Override
@@ -373,6 +468,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 v.requestFocus();
             });
         }
+        setHomeModal(true);
         grid.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         ((ViewGroup) findViewById(R.id.topButtons)).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
 
@@ -389,6 +485,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (calendarOverlay == null || calendarOverlay.getVisibility() != View.VISIBLE) return;
         calendarOverlay.animate().alpha(0f).setDuration(180).withEndAction(() -> {
             calendarOverlay.setVisibility(View.GONE);
+            setHomeModal(false);
             grid.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             ((ViewGroup) findViewById(R.id.topButtons)).setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             View btn = findViewById(R.id.btnCalendar);
@@ -648,7 +745,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         int count = adapter.getItemCount();
         int target;
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            if (position < COLUMNS) return false;          // dock row: let focus move to the top bar
+            if (position < COLUMNS) return nowPlaying.focusControls();          // dock row: let focus move to the top bar
             target = position - COLUMNS;
         } else {
             int lastRowStart = ((count - 1) / COLUMNS) * COLUMNS;
@@ -766,7 +863,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     /** Dropdown menu under the Inputs pill: HDMI ports (with connection state), AV and Live TV. */
+    private PopupWindow inputsPopup;
+
     private void showInputs() {
+        if (inputsPopup != null && inputsPopup.isShowing()) { inputsPopup.dismiss(); return; }
         View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
         LinearLayout rows = panel.findViewById(R.id.rows);
 
@@ -817,6 +917,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         panel.setPivotY(0f);
         panel.setScaleY(0.92f);
         panel.setTranslationY(-8 * density);
+        inputsPopup = popup;
+        setHomeModal(true);
+        popup.setOnDismissListener(() -> {
+            inputsPopup = null;
+            setHomeModal(false);
+            findViewById(R.id.btnCalendar).requestFocus();
+        });
         popup.showAtLocation(root, Gravity.CENTER, 0, 0);
         panel.animate().alpha(1f).scaleY(1f).translationY(0f).setDuration(220)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
@@ -918,10 +1025,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
             findViewById(R.id.btnSysSettings).setOnClickListener(v -> open(new Intent(Settings.ACTION_SETTINGS)));
             findViewById(R.id.btnSysWifi).setOnClickListener(v -> open(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+            findViewById(R.id.btnRemoteShortcuts).setOnClickListener(v -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
             findViewById(R.id.btnSysApps).setOnClickListener(v -> open(new Intent(Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS)));
         }
 
         updateSettingsUI();
+        setHomeModal(true);
         settingsOverlay.setVisibility(View.VISIBLE);
         settingsOverlay.setAlpha(0f);
         settingsOverlay.animate().alpha(1f).setDuration(220).start();
@@ -932,6 +1041,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (settingsOverlay == null || settingsOverlay.getVisibility() != View.VISIBLE) return;
         settingsOverlay.animate().alpha(0f).setDuration(180).withEndAction(() -> {
             settingsOverlay.setVisibility(View.GONE);
+            setHomeModal(false);
             View btn = findViewById(R.id.btnSettings);
             if (btn != null) btn.requestFocus();
         }).start();

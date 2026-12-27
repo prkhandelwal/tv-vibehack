@@ -16,4 +16,6 @@
     <string name="good_night">Good night</string>
     <string name="ethernet">Ethernet</string>
     <string name="offline">Offline</string>
+    <string name="remote_shortcuts_label">Home remote shortcuts</string>
+    <string name="remote_shortcuts_description">Restores Acer app shortcuts, Inputs, Menu, All apps, Profile and the lightweight quick-settings panel. Keeps Home on this launcher. Other keys pass through. Screen contents are not accessed.</string>
 </resources>

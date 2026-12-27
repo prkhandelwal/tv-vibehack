@@ -44,6 +44,7 @@
         android:singleLine="true" />
 
     <LinearLayout
+        android:id="@+id/homeContent"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
@@ -192,6 +193,17 @@
         android:layout_height="10dp"
         android:alpha="0"
         android:importantForAccessibility="no" />
+
+    <!-- Floating media card does not resize or displace the app dock. -->
+    <LinearLayout
+        android:id="@+id/mediaHost"
+        android:layout_width="260dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="36dp"
+        android:layout_marginTop="120dp"
+        android:orientation="vertical"
+        android:visibility="gone" />
 
     <!-- Calendar Fullscreen Overlay -->
     <include layout="@layout/overlay_calendar" />

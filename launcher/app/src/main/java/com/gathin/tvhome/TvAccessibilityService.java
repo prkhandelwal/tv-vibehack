@@ -1,70 +1,36 @@
 package com.gathin.tvhome;
 
 import android.accessibilityservice.AccessibilityService;
-import android.content.Intent;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
-import android.widget.Toast;
 
-/**
- * System-wide hardware key interception service for Android TV.
- * Remaps the dedicated purple media/channel button to launch Stremio.
- */
+/** Remote shortcuts and one-time boot startup; window contents are never read. */
 public class TvAccessibilityService extends AccessibilityService {
-
-    @Override
-    public void onAccessibilityEvent(AccessibilityEvent event) {}
-
-    @Override
-    public void onInterrupt() {}
-
-    @Override
-    protected boolean onKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            int code = event.getKeyCode();
-            // Intercept media player, colored buttons, or vendor dedicated app buttons
-            if (isPurpleOrMediaKey(code)) {
-                launchStremio();
-                return true;
-            }
-        }
-        return super.onKeyEvent(event);
+    private void launchCustomHome() {
+        startActivity(new android.content.Intent(this, MainActivity.class)
+                .setAction(RemoteShortcuts.HOME)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP));
     }
 
-    private boolean isPurpleOrMediaKey(int code) {
-        switch (code) {
-            case KeyEvent.KEYCODE_MEDIA_PLAY:
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-            case KeyEvent.KEYCODE_DVR:
-            case KeyEvent.KEYCODE_GUIDE:
-            case KeyEvent.KEYCODE_BUTTON_1:
-            case KeyEvent.KEYCODE_BUTTON_2:
-            case KeyEvent.KEYCODE_BUTTON_3:
-            case KeyEvent.KEYCODE_BUTTON_4:
-            case KeyEvent.KEYCODE_PROG_RED:
-            case KeyEvent.KEYCODE_PROG_GREEN:
-            case KeyEvent.KEYCODE_PROG_YELLOW:
-            case KeyEvent.KEYCODE_PROG_BLUE:
-            case KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU:
-            case KeyEvent.KEYCODE_LAST_CHANNEL:
-            case 284:
-            case 285:
-            case 286:
-            case 287:
-                return true;
-            default:
-                return false;
+    @Override protected void onServiceConnected() {
+        // Launch Home once per Android boot as a startup fallback, without
+        // pulling the user Home on later service rebinds.
+        int boot = android.provider.Settings.Global.getInt(getContentResolver(),
+                android.provider.Settings.Global.BOOT_COUNT, -1);
+        android.content.SharedPreferences startup = getSharedPreferences("startup", MODE_PRIVATE);
+        if (boot < 0 || startup.getInt("last_home_boot", -1) != boot) {
+            try {
+                launchCustomHome();
+                if (boot >= 0) startup.edit().putInt("last_home_boot", boot).apply();
+                android.util.Log.i("HomeStartup", "Custom Home launched for boot " + boot);
+            } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                android.util.Log.w("HomeStartup", "Could not open custom Home on service connection", e);
+            }
         }
     }
-
-    private void launchStremio() {
-        try {
-            Intent i = getPackageManager().getLeanbackLaunchIntentForPackage("com.stremio.one");
-            if (i == null) i = getPackageManager().getLaunchIntentForPackage("com.stremio.one");
-            if (i != null) {
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                startActivity(i);
-            }
-        } catch (Exception ignored) {}
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    @Override public void onInterrupt() { }
+    @Override protected boolean onKeyEvent(KeyEvent event) {
+        return RemoteShortcuts.handle(this, event);
     }
 }

@@ -40,7 +40,18 @@
         </activity>
 
         <service
+            android:name=".MediaListenerService"
+            android:label="Home media controls"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".TvAccessibilityService"
+            android:label="@string/remote_shortcuts_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>
